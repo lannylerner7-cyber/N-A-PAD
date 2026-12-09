@@ -1,0 +1,22 @@
+services:
+  pad:
+    environment:
+      PAD_PUBLIC_URL: "https://${PAD_DOMAIN:?Set PAD_DOMAIN to your DNS hostname}"
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PAD_DOMAIN: "${PAD_DOMAIN:?Set PAD_DOMAIN to your DNS hostname}"
+    depends_on:
+      pad:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+volumes:
+  certificates:
+  caddy_config:

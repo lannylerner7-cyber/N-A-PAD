@@ -1,0 +1,16 @@
+name: na-pad
+services:
+  pad:
+    build: .
+    restart: unless-stopped
+    environment:
+      PAD_GAME_TOKEN: "${PAD_GAME_TOKEN:-}"
+      PAD_PUBLIC_URL: "${PAD_PUBLIC_URL:-}"
+    ports:
+      - "${PAD_HTTP_BIND:-0.0.0.0}:${PAD_HTTP_PORT:-8787}:8787"
+      - "127.0.0.1:${PAD_HEALTH_PORT:-8789}:8789"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

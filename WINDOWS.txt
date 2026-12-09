@@ -1,0 +1,9 @@
+N.A. Pad — Windows game connector
+
+Extract both the executable and its .config file into one folder. Run NA-Pad-Connect.exe on the PC that runs N.A. Football. Windows 10 or 11 with .NET Framework 4.8 is required.
+
+Paste the HTTPS address supplied by the person hosting N.A. Pad. Leave this window open. In the compatible N.A. Football match, press F8 to display the pairing code. Open the same site on an iPhone or Android phone, rotate to landscape and enter that code.
+
+Each match gets a separate code. A second game PC can use the same website simultaneously with its own phone. Docker and Node.js are only needed by the hosting or development setup.
+
+If port 8790 is already occupied, close the older N.A. Pad host or another connector on the game PC. For a managed, private server, the operator can set PAD_GAME_TOKEN in the connector process environment. The hosting address may also be supplied as the first command-line argument or via PAD_PUBLIC_URL.

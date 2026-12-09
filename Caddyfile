@@ -1,0 +1,3 @@
+{$PAD_DOMAIN} {
+    reverse_proxy pad:8787
+}
