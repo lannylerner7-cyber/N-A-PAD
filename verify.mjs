@@ -57,7 +57,7 @@ function fixture(port){
   timers.push(setInterval(status,70));
   return match;
 }
-async function controller(port,code,x,origin){
+async function controller(port,code,x,origin,firstDelay=0){
   const ws=new WebSocket('ws://127.0.0.1:'+port+'/control',{origin,agent});sockets.push(ws);
   const client={ws,frames:0,active:true};
   ws.on('error',()=>{});
@@ -66,7 +66,8 @@ async function controller(port,code,x,origin){
       const msg=JSON.parse(raw);
       if(msg.type==='paired'){
         const beat=()=>{if(client.active && ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'input',seq:++client.frames,x,y:0,sprint:false,edges:[]}));};
-        beat();timers.push(setInterval(beat,35));resolve('paired');
+        timers.push(setTimeout(()=>{beat();timers.push(setInterval(beat,35));},firstDelay));
+        resolve('paired');
       }
     });
     ws.on('close',(_c,why)=>resolve(why.toString()));
@@ -98,11 +99,18 @@ try{
   assert.notEqual(a.code,b.code);
   assert.equal((await get(port,'/ready')).status,200);
   assert.match((await controller(port,'000000',0,origin)).result,/code/);
-  const first=await controller(port,a.code,.25,origin), second=await controller(port,b.code,-.8,origin);
+  const first=await controller(port,a.code,.25,origin,850), second=await controller(port,b.code,-.8,origin);
   assert.equal(first.result,'paired');assert.equal(second.result,'paired');
-  await waitFor(async()=>(await health()).controllersAcknowledged===2,'two independent acknowledgements');
+  await waitFor(async()=>(await health()).controllersAcknowledged===2,'delayed first input and two independent acknowledgements',4500);
   assert.match((await controller(port,a.code,0,origin)).result,/already/);
   const original=a.code,other=b.code;
+  first.active=false;
+  const priorSequence=first.frames;
+  await delay(950);
+  assert.equal(a.ends,0,'a short input gap must preserve the controller session');
+  assert.equal(a.code,original);
+  first.active=true;
+  await waitFor(()=>a.ack>priorSequence,'input resumes on same connection');
   first.active=false;
   await waitFor(()=>a.ends===1&&a.code!==original,'first controller timeout');
   const after=b.inputs.length;

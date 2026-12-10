@@ -36,10 +36,13 @@ const attempts=new Map();
 let failures=[];
 const phones=new WebSocketServer({noServer:true,maxPayload:4096,perMessageDeflate:false});
 const gameSockets=new WebSocketServer({noServer:true,maxPayload:16384,perMessageDeflate:false});
-const lease=350;
+// A phone may need a full WAN round trip before its first heartbeat.
+// Movement freshness is independent of ownership of the paired socket.
+const clockFreshMs = 350;
+const controllerIdleMs = 8000;
 function ready(game) {
   return !game.stream.destroyed && Date.now()-game.lastStatus<3500 &&
-    (!game.remote || Date.now()-game.clockReceived<lease);
+    (!game.remote || Date.now()-game.clockReceived<clockFreshMs);
 }
 function toGame(game,type,fields={}) {
   const stream=game.stream;
@@ -181,9 +184,11 @@ phones.on('connection',(ws,req)=>{
     if(session?.ws!==ws)return;
     if(v.type==='leave'){release(game,'Disconnected.');return;}
     if(v.type!=='input'||!validInput(v)||v.seq<=session.seq){release(game,'Invalid input sequence.');return;}
-    if(Date.now()-session.last>=lease){release(game,'Input timed out. Pair again.');return;}
-    if(!ready(game)){release(game,'Windows match disconnected.');return;}
+    if(Date.now()-session.last>=controllerIdleMs){release(game,'Input timed out. Pair again.');return;}
     session.seq=v.seq;session.last=Date.now();
+    // Discard this frame until the PC supplies a fresh clock and match status.
+    // A closed game socket already releases its session in the close handler.
+    if(!ready(game))return;
     toGame(game,'input',{seq:v.seq,x:v.x,y:v.y,sprint:v.sprint,edges:v.edges});
   });
 });
@@ -191,7 +196,7 @@ setInterval(()=>{
   const now=Date.now();
   for(const game of games){
     if(game.remote && now-(game.clockReceived||game.opened)>5000){game.remote.terminate();continue;}
-    if(game.session && now-game.session.last>=lease)release(game,'Input timed out. Pair again.');
+    if(game.session && now-game.session.last>=controllerIdleMs)release(game,'Input timed out. Pair again.');
     if(!game.session && now-game.codeAt>300000)assignCode(game);
   }
 },10).unref();

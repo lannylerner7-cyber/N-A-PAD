@@ -58,16 +58,22 @@ function connect(code,token=''){
  endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
  const ws=new WebSocket(endpoint);socket=ws;
  $('pairStatus').textContent='Connecting to Windows…';
- ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify(token?{type:'pair',token}:{type:'pair',code,remember:true}))};
+ ws.onopen=()=>{
+   if(socket!==ws)return;
+   seq=0;
+   ws.send(JSON.stringify(token?{type:'pair',token}:{type:'pair',code,remember:true}));
+   // WebSocket preserves order. Send a neutral first frame without waiting for the reply.
+   ws.send(JSON.stringify({type:'input',seq:++seq,x:0,y:0,sprint:false,edges:[]}));
+ };
  ws.onclose=e=>{if(socket===ws)lost(e.reason||'Connection closed. Pair again.')};
  ws.onerror=()=>{if(socket===ws)$('pairStatus').textContent='Could not reach the Windows controller.'};
  ws.onmessage=event=>{
    if(socket!==ws)return;
    let state;try{state=JSON.parse(event.data)}catch{lost('Invalid response from Windows.');return}
    if(state.type==='remembered' && paired && /^[a-f0-9]{64}$/.test(state.token)){remember(state.token);return}
-   if(state.type==='paired'){if(!token && savedToken)remember('');$('code').value='';retryDelay=700;paired=true;connectedAt=performance.now();seq=0;acknowledged=false;transmit();return}
+   if(state.type==='paired'){if(!token && savedToken)remember('');$('code').value='';retryDelay=700;paired=true;connectedAt=performance.now();acknowledged=false;transmit();return}
    if(state.type!=='status'||!paired)return;
-   if(!state.paired){if(acknowledged || performance.now()-connectedAt>2400)lost('Windows cleared the controls. Pair again.');return}
+   if(!state.paired){if(acknowledged || performance.now()-connectedAt>8000)lost('Windows cleared the controls. Pair again.');return}
    if(!acknowledged && !(state.ack>0))return;
    if(!acknowledged){acknowledged=true;$('pair').close();document.body.classList.add('online')}
    epoch=state.epoch;mode=state.mode;
