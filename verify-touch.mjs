@@ -29,11 +29,8 @@ async function start(){
 }
 async function game(){
  peer=new WebSocket(root.replace('http:','ws:')+'/game',{headers:{'X-NA-Pad-Origin':root}});
- await once(peer,'open');
  const send=v=>peer.send(JSON.stringify(v)+'\n');
- send({type:'padIdentity',verifier});
- report=()=>send({type:'status',mode,epoch,paired,ack:seq,impact:tackles,goals,sprint,pace,paused:false});
- beat=setInterval(()=>{if(peer.readyState===1){send({type:'clock',stamp:Date.now()});report();}},30);
+ report=()=>send({type:'status',mode,epoch,paired,player:mode==='support'?'NAB-10':'NAB-07',helper:mode==='support'?'NAB-07':'',ack:seq,impact:tackles,goals,sprint,pace,paused:false});
  peer.on('message',raw=>{
    for(const line of raw.toString().trim().split('\n')){
      const p=JSON.parse(line);
@@ -45,6 +42,9 @@ async function game(){
    }
  });
  // The first host frame can arrive in the same tick as the handshake.
+ await once(peer,'open');
+ send({type:'padIdentity',verifier});
+ beat=setInterval(()=>{if(peer.readyState===1){send({type:'clock',stamp:Date.now()});report();}},30);
  await wait(()=>code,'pairing code');
 }
 async function stop(){
@@ -57,7 +57,7 @@ try{
  const ctx=await browser.newContext({viewport:{width:844,height:390},isMobile:true,hasTouch:true,serviceWorkers:'block'});
  await ctx.addInitScript(()=>{window.pulses=[];Object.defineProperty(navigator,'vibrate',{value:pattern=>{window.pulses.push(pattern);return true;}});});
  const page=await ctx.newPage(),errors=[];
- page.on('pageerror',e=>errors.push(e.message));await page.goto(root);
+ page.on('pageerror',e=>errors.push(e.message));await page.goto(root,{waitUntil:'domcontentloaded',timeout:90000});
  await page.locator('#code').fill(code);await page.getByRole('button',{name:'Connect',exact:true}).tap();
  const online=()=>page.locator('body.online').waitFor({timeout:12000});
  await online();
@@ -69,11 +69,19 @@ try{
    if(key!=='pause')await wait(()=>events.slice(start).some(e=>e.key===key && !e.down),id+' up');
    assert.equal(events.slice(start).filter(e=>e.key===key && e.down).length,1);
  }
- for(const id of ['cross','pass','through','shoot','skill','pause'])await tapEdge(id,id);
+ if(process.env.PAD_PREVIEW)await page.screenshot({path:process.env.PAD_PREVIEW});
+ for(const id of ['run','call','cross','pass','through','shoot','skill','pause'])await tapEdge(id,id);
  assert(events.some(e=>e.key==='skill' && e.move==='body'));
+ mode='support';epoch++;report();await page.getByText('Receive',{exact:true}).waitFor();
+ for(const id of ['call','pass','cross','through'])await tapEdge(id,id);
+ await tapEdge('run','jump');
+ assert(await page.locator('#shoot').isDisabled());
  mode='defense';epoch++;report();await page.getByText('Tackle',{exact:true}).waitFor();
  for(const [id,key] of [['pass','pass'],['shoot','shoot'],['through','through'],['skill','switch']])await tapEdge(id,key);
  assert(await page.locator('#cross').isDisabled());
+ await tapEdge('run','jump');assert(await page.locator('#call').isDisabled());
+ mode='loose';epoch++;report();await page.getByText('Pass',{exact:true}).waitFor();
+ await tapEdge('run','jump');
  const cdp=await ctx.newCDPSession(page);
  const touch=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points});
  const circle=(id,x,y)=>({id,x,y,radiusX:3,radiusY:3});
@@ -83,10 +91,23 @@ try{
  const sprintRect=await page.locator('#sprint').boundingBox();
  const shoulder=circle(2,sprintRect.x+sprintRect.width/2,sprintRect.y+sprintRect.height/2);
  await touch('touchStart',[origin,shoulder]);
- for(let n=0;n<8;n++){
-   const theta=n*Math.PI/4;
+ for(let n=0;n<16;n++){
+   const theta=n*Math.PI/8;
    const start=frames.length;await touch('touchMove',[circle(1,120+70*Math.cos(theta),230-70*Math.sin(theta)),shoulder]);
-   await wait(()=>frames.slice(start).some(f=>f.sprint && Math.abs(f.x-Math.cos(theta))<.04 && Math.abs(f.y-Math.sin(theta))<.04),'stick octant '+n);
+   await wait(()=>frames.slice(start).some(f=>f.sprint && Math.abs(f.x-Math.cos(theta))<.04 && Math.abs(f.y-Math.sin(theta))<.04),'stick angle '+n);
+ }
+ // No new touchMove when the receiver takes possession. Both axes
+ // and sprint must survive on the ordinary heartbeat alone.
+ for(const nextMode of ['support','attack']){
+   epoch++;mode=nextMode;report();
+   const id=mode==='support'?'NAB-10':'NAB-07';
+   await page.waitForFunction(id=>document.getElementById('roles').textContent===id,id);
+   const start=frames.length;
+   await wait(()=>frames.length>=start+3,'three fresh held-stick reports');
+   for(const f of frames.slice(start,start+3)){
+     assert(f.sprint && Math.abs(f.x-Math.cos(Math.PI/8))<.04 && Math.abs(f.y+Math.sin(Math.PI/8))<.04);
+   }
+   if(mode==='support')assert.equal((await page.locator('#roles').getAttribute('data-support')).trim(),'NAB-07');
  }
  for(const [distance,lo,hi] of [[2,0,.001],[22,.2,.5]]){
    const start=frames.length;await touch('touchMove',[circle(1,120+distance,230),shoulder]);
@@ -107,7 +128,7 @@ try{
  assert.equal(await page.evaluate(()=>localStorage.getItem('naPadEnrollment')),null);
  await page.reload();await delay(900);assert.equal(await page.locator('body.online').count(),0);
  assert.deepEqual(errors,[]);
- console.log('PASS: manual enrollment, persisted token, auto-resume after reload and relay/game restart, forget, attack/defense edges, 8 stick angles, dead zone, partial throw, sprint multitouch, release, tackle/goal/acceleration feedback.');
+ console.log('PASS: manual enrollment, persisted token, auto-resume after reload and relay/game restart, forget, attack/support/defense/loose edges, call, runner, jump, 16 stick angles, dead zone, partial throw, sprint multitouch, held direction through handoff, release, tackle/goal/acceleration feedback.');
 }finally{
  clearInterval(beat);peer?.terminate();
  if(browser)await browser.close();

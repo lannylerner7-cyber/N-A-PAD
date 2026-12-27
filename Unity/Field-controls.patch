@@ -1,0 +1,264 @@
+--- a/Assets/Football/Scripts/MatchHud.cs
++++ b/Assets/Football/Scripts/MatchHud.cs
+@@ -436,5 +436,5 @@
+             var camera = Runner.Cameras != null ? Runner.Cameras.Camera : null;
+             if (camera == null || Runner.Players == null) return;
+-            string id = state.Ball.OwnerId;
++            string id = state.Ball.OwnerId ?? (state.LiveChallenges && state.Ball.Trajectory?.Kind==TrajectoryKind.Pass ? state.Ball.Trajectory.ReceiverId : null);
+             if (id == null && state.Restart != null) id = state.Restart.TakerId;
+             if (id == null && state.Ball.KeeperHold != null) id = state.Ball.KeeperHold.PlayerId;
+@@ -749,5 +749,5 @@
+             var kit = GameConfig.Kit(control.Team, false);
+             // Screen-space marks remain legible at shallow gantry angles.
+-            // The second mark lasts only as long as the press is active.
++            // Only show the requested support runner, server or second defender.
+             void Indicator(string id,Color tint){
+                 if(!camera || id==null || Runner.Replay!=null)return;
+@@ -764,6 +764,6 @@
+             }
+             if(Runner.Engine.PadDuel)Indicator(control.PlayerId,Color.white);
+-            Indicator(Runner.Engine.PhoneHelperId,new Color(1,.82f,.18f));
+-            if (!Runner.Engine.PadDuel && camera != null && view != null && player != null && player.Active)
++            Indicator(Runner.Engine.SupportCursor,new Color(1,.82f,.18f));
++            if (!Runner.Engine.PadDuel && Runner.Replay==null && camera != null && view != null && player != null && player.Active)
+             {
+                 var top = view.Position + Vector3.up * (view.Height + 0.55f + Mathf.Sin(Time.time * 5f) * 0.06f);
+@@ -795,5 +795,5 @@
+             GUI.Box(panelRect, GUIContent.none, box);
+             string side = TeamIds.Name(control.Team);
+-            string legend = control.RunnerLocked ? "WASD run    J call for pass    Y unlock" : player != null && player.Possession
++            string legend = control.RunnerLocked ? "Steer runner    Pass / Through / Cross to call    Call to release" : player != null && player.Possession
+                 ? "J pass · L through · I lob/cross · K shoot    U run    Y lock"
+                 : "J hold: press · L teammate press · K slide · U switch";
+--- a/Assets/Football/Scripts/MatchRunner.cs
++++ b/Assets/Football/Scripts/MatchRunner.cs
+@@ -391,5 +391,5 @@
+             players.DrawnPos = DrawnPos;
+             players.DrawnAction = DrawnAction;
+-            players.HelperId = Engine.PhoneHelperId;
++            players.HelperId = Engine.SupportCursor;
+             if(Crowd)Crowd.LightPractice=Engine.PadDuel;
+             players.DrawnDirection = DrawnDirection;
+--- a/Assets/Football/Scripts/Views/PlayersView.cs
++++ b/Assets/Football/Scripts/Views/PlayersView.cs
+@@ -71,5 +71,11 @@
+             }else if(helperRing.activeSelf)helperRing.SetActive(false);
+             var control = state.Control;
+-            var view = control != null && control.PlayerId != null && views.TryGetValue(control.PlayerId, out var v) ? v : null;
++            // In unattended play mark the carrier, then the intended receiver
++            // while the ball is in flight. Do not assign human control to AI.
++            var id=control?.PlayerId;
++            if(control==null && state.LiveChallenges && state.GoalSequence==null)
++                id=state.Restart?.TakerId ?? state.Ball.OwnerId ??
++                    (state.Ball.Trajectory?.Kind==TrajectoryKind.Pass ? state.Ball.Trajectory.ReceiverId : null);
++            var view=id!=null && views.TryGetValue(id,out var v) && v.gameObject.activeInHierarchy ? v : null;
+             if (view == null) { if (cursorRing.activeSelf) cursorRing.SetActive(false); return; }
+             if (!cursorRing.activeSelf) cursorRing.SetActive(true);
+--- a/Packages/com.football.core/Runtime/Engine/MatchEngine.Control.cs
++++ b/Packages/com.football.core/Runtime/Engine/MatchEngine.Control.cs
+@@ -33,5 +33,5 @@
+
+         private double sprintTap=-1,burstEnd=-1;
+-        private bool FreeToPlay(DirectControl c) => (PadDuel || YIndex>=0) && c.Magnitude<=.12 && !c.Pressing &&
++        private bool FreeToPlay(DirectControl c) => (PadDuel || PhoneSteering || YIndex>=0) && c.Magnitude<=.12 && !c.Pressing &&
+             !c.ArmedTackle && !c.RunnerLocked && c.ChargeStart<0;
+         private bool Controlled(Player player) => player != null && State.Control != null &&
+@@ -42,4 +42,5 @@
+         {
+             var s = State;
++            if(State.Control?.Team!=team)ClearCall();
+             if (team == null)
+             {
+@@ -76,5 +77,5 @@
+             }
+             if (magnitude > 1) { x /= magnitude; y /= magnitude; }
+-            if(PadDuel && sprint && !c.Sprint && magnitude>.7){
++            if((PadDuel || PhoneSteering) && sprint && !c.Sprint && magnitude>.7){
+                 if(sprintTap>=0 && State.Elapsed-sprintTap<=.32){burstEnd=State.Elapsed+.7;sprintTap=-1;}
+                 else sprintTap=State.Elapsed;
+@@ -93,4 +94,14 @@
+             bool carrier = cursor != null && owner == cursor;
+             bool defending = owner != null && owner.Team != c.Team;
++            if(pressed && c.RunnerLocked && !carrier && owner!=null && owner.Team==c.Team &&
++               cursor!=null && cursor.Active && !cursor.SentOff && !cursor.IsKeeper &&
++               (button==ControlButton.Lob || button==ControlButton.Through)){
++                if(owner.IsKeeper || owner.Busy(s.Elapsed) || !KickWindowOpen() || s.KickoffPassPending)return;
++                int dir=DirectionFor(owner.Team,s);
++                var origin=RelativePoint(owner,dir);
++                bool wide=origin.X>=80 && Math.Abs(origin.Y-34)>=14 && RelativePoint(cursor,dir).X>=70;
++                Pass(cursor.Id,button==ControlButton.Through?PassType.Through:wide?PassType.Cross:PassType.Long,chosen:true);
++                return;
++            }
+             // Until the kick-off is taken no button acts (releases still clear a held press or charge).
+             if (s.KickoffPassPending && pressed) return;
+@@ -138,5 +149,8 @@
+                     break;
+                 case ControlButton.LockRunner:
+-                    if (pressed && c.RunnerLocked) c.RunnerLocked = false;
++                    if (pressed && c.RunnerLocked) {
++                        ReleaseControlled();c.RunnerLocked=false;
++                        if(owner?.Team==c.Team)c.PlayerId=owner.Id;
++                    }
+                     else if (pressed && carrier) TriggerRun(owner, c, true);
+                     break;
+@@ -148,5 +162,5 @@
+         private void StepControl()
+         {
+-            RefreshPhonePress();
++            RefreshPhonePress();FollowCall();
+             var s = State; var c = s.Control;
+             if (c == null) return;
+@@ -163,4 +177,10 @@
+             if (cursor == null || owner == cursor || owner?.Team != c.Team && owner != null || s.Restart != null || s.KickoffPassPending ||
+                 (s.Ball.Trajectory != null && s.Ball.Trajectory.ReceiverId != cursor?.Id)) c.RunnerLocked = false;
++            if(c.RunnerLocked && owner!=null && owner.Team==c.Team && owner!=cursor &&
++               !owner.IsKeeper && !owner.Busy(s.Elapsed) && KickWindowOpen()){
++                // The server protects the ball until the selected runner calls for delivery.
++                owner.Target=owner.Pos;owner.Intent=Intent.CarryBall;
++                owner.ManualUntil=s.Elapsed+.12;
++            }
+             if (s.KickoffPassPending) want = KickoffCursor(c.Team);
+             else if (c.RunnerLocked) want = cursor;
+@@ -240,5 +260,5 @@
+                 cursor.MarkId = null;   // steered: he faces the stick (Facing)
+                 cursor.ManualUntil = s.Elapsed + SteerHold;
+-                bool burst=PadDuel && s.Elapsed<burstEnd && !cursor.IsKeeper;
++                bool burst=(PadDuel || PhoneSteering) && s.Elapsed<burstEnd && !cursor.IsKeeper;
+                 cursor.ControlPace = burst?1:Clamp(magnitude, PhoneSteering || PadDuel ? .18 : .5, 1);
+                 cursor.RushUntil = burst ? burstEnd : c.Sprint ? s.Elapsed + SteerHold : 0;
+@@ -298,4 +318,11 @@
+             }
+             else receiver = ControlReceiver(owner, c, type);
++            var called=s.Find(calledId);
++            if(called!=null && called.Active && !called.SentOff && called.Team==owner.Team &&
++               owner.Id==serverId && s.Elapsed<runUntil && !called.Grounded(s.Elapsed) &&
++               !OffsideEngine.IsOffside(called,owner,s)){
++                var lane=called.Pos-owner.Pos;
++                if(!aimed || lane.X*c.MoveX+lane.Y*c.MoveY>=lane.Length*c.Magnitude*.45)receiver=called;
++            }
+             if (receiver == null) return;
+             if (s.OneTwo != null && s.OneTwo.Team == owner.Team) CancelOneTwo();
+@@ -377,22 +404,85 @@
+         }
+
+-        /** Switch: the teammate nearest the ball (where a ball in flight will land), never while the side has it. */
++        // The primary cursor follows input. A second, temporary marker
++        // identifies the helper, called runner, or the locked runner's server.
++        string calledId, serverId;
++        double runUntil, refreshRun;
++        public string SupportCursor {
++            get {
++                var c=State.Control;
++                if(c==null || State.Restart!=null || State.GoalSequence!=null)return null;
++                if(PhoneHelperId!=null)return PhoneHelperId;
++                var owner=Owner();
++                if(owner==null || c.Team!=owner.Team)return null;
++                if(c.RunnerLocked && owner.Id!=c.PlayerId)return owner.Id;
++                return owner.Id==serverId && State.Elapsed<runUntil?calledId:null;
++            }
++        }
++        void ClearCall()
++        {
++            var p=State.Find(calledId);
++            if(p!=null && p.ManualUntil==runUntil && p.Intent==Intent.ForwardRun){
++                p.ManualUntil=0;nextTactics=State.Elapsed;
++            }
++            calledId=serverId=null;
++        }
++        void FollowCall()
++        {
++            if(calledId==null)return;
++            var owner=Owner();var p=State.Find(calledId);var s=State;
++            if(owner?.Id!=serverId || p==null || !p.Active || p.SentOff || p.Busy(s.Elapsed) ||
++               p.Team!=s.Control?.Team || s.Elapsed>=runUntil || s.Restart!=null || s.GoalSequence!=null){
++                ClearCall();return;
++            }
++            if(s.Elapsed<refreshRun)return;
++            refreshRun=s.Elapsed+.16;
++            var goal=TacticalAI.SupportRun(owner,p,s);
++            int dir=DirectionFor(owner.Team,s);
++            var local=RelativePoint(owner,dir);
++            if(local.X>76 && Math.Abs(local.Y-34)>12){
++                // Attack the near channel from the opposite side of the ball.
++                var r=RelativePoint(goal,dir);
++                goal=InPitch(RelativePoint(new Vec2(r.X,34+Math.Sign(local.Y-34)*4),dir));
++            }
++            p.Target=goal;p.Intent=Intent.ForwardRun;p.MarkId=null;p.Jogging=false;p.ManualUntil=runUntil;
++        }
+         private void TriggerRun(Player owner, DirectControl c, bool lockRunner)
+         {
+             if (owner.IsKeeper || !KickWindowOpen() || State.RestartTouch != null) return;
+-            var runner = ControlReceiver(owner, c, PassType.Short);
+-            if (runner == null || runner.IsKeeper || runner.Busy(State.Elapsed)) return;
+-            if (lockRunner)
+-            {
+-                ReleaseControlled();
+-                c.PlayerId = runner.Id;
+-                c.RunnerLocked = true;
++            var runner=State.Find(calledId);
++            if(runner==null || owner.Id!=serverId || !lockRunner || State.Elapsed>=runUntil)
++                runner=ControlReceiver(owner,c,PassType.Short);
++            if(runner==null || runner.IsKeeper || !runner.Active || runner.SentOff || runner.Busy(State.Elapsed))return;
++            ClearCall();
++            if(lockRunner){
++                ReleaseControlled();c.PlayerId=runner.Id;c.RunnerLocked=true;
+                 return;
+             }
+-            runner.Target = c.Magnitude > .12
+-                ? InPitch(runner.Pos + new Vec2(c.MoveX, c.MoveY) * (9 / c.Magnitude))
+-                : TacticalAI.SupportRun(owner, runner, State);
+-            runner.Intent = Intent.ForwardRun;
+-            runner.ManualUntil = State.Elapsed + Math.Min(2, Distance(runner, runner.Target) / 4);
++            calledId=runner.Id;serverId=owner.Id;runUntil=State.Elapsed+2.6;refreshRun=0;
++            FollowCall();
++        }
++
++        // Request a jumping header. No possession, hit or outcome is awarded
++        // by the input. The live ball still has to intersect the head.
++        public bool PadJump()
++        {
++            var s=State;var p=s.Find(s.Control?.PlayerId);
++            if(!s.InPlayPhase || s.Paused || s.KickoffPassPending || s.Restart!=null || s.GoalSequence!=null ||
++                p==null || p.IsKeeper || p.SentOff || !p.Active || p.Busy(s.Elapsed) || p.Cooldown>0 ||
++                p==Owner() || s.Ball.KeeperHold!=null || s.Control.ArmedTackle)return false;
++            double when=.30;
++            var f=s.Ball.Trajectory;
++            if(f!=null){
++                double best=Reach.LeapHeadReach;
++                for(double t=.10;t<=Math.Min(HeaderApex,f.Duration-f.Elapsed);t+=1d/60){
++                    var at=BallPhysics.FlightPoint(s.Ball,f.Elapsed+t);
++                    double d=(at.Ground-p.Pos-p.Velocity*t).Length;
++                    if(d>best || at.Height<Reach.ChestTop || at.Height>Reach.LeapHeadTop)continue;
++                    best=d;when=t;
++                }
++            }
++            p.Action=new PlayerAction{Kind=ActionKind.Header,MotionRole="header-jumping",
++                Offset=HeaderApex-when,Contact=s.Elapsed+when,Until=s.Elapsed+when+.60};
++            return true;
+         }
+
+--- a/Packages/com.football.core/Runtime/Engine/MatchEngine.cs
++++ b/Packages/com.football.core/Runtime/Engine/MatchEngine.cs
+@@ -4465,5 +4465,7 @@
+             }
+             // A carrier under direct control dribbles, passes and shoots only on the person's input.
+-            bool controlled = YIndex>=0 || Controlled(owner);
++            bool AwaitingCall(Player actor) => actor!=null && !actor.IsKeeper &&
++                s.Control?.RunnerLocked==true && s.Control.Team==actor.Team;
++            bool controlled = YIndex>=0 || Controlled(owner) || AwaitingCall(owner);
+             if(owner!=null && owner.SecureUntil>s.Elapsed && !controlled){
+                 nextDribble=Math.Max(nextDribble,owner.SecureUntil);
+@@ -4522,5 +4524,5 @@
+             owner = Owner();
+             if (s.Elapsed >= nextSignal && !s.KickoffPassPending) { UpdateSignals(owner); nextSignal = s.Elapsed + 0.25; }
+-            controlled = Controlled(owner);
++            controlled = YIndex>=0 || Controlled(owner) || AwaitingCall(owner);
+             // The kick-off is the taker's alone: one deliberate lay-back once the whistle has gone,
+             // whoever is under direct control (the AI takes every kick-off).
+@@ -4533,5 +4535,5 @@
+             }
+             owner = Owner();
+-            controlled = Controlled(owner);
++            controlled = YIndex>=0 || Controlled(owner) || AwaitingCall(owner);
+             // The goalkeeper gives his team-mates a moment to take the build-up's positions.
+             if (owner != null && owner.IsKeeper && !controlled && s.Elapsed >= nextDecision && BuildUpPlans.Hold(s, owner))

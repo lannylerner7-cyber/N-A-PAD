@@ -131,7 +131,7 @@ function attachGame(stream,url,remote=null) {
   });
 }
 function validInput(v) {
-  const keys=['pass','through','shoot','skill','switch','cross','pause','clear'];
+  const keys=['pass','through','shoot','skill','switch','cross','run','call','jump','pause','clear'];
   return Number.isSafeInteger(v.seq) && v.seq>0 && [v.x,v.y].every(n=>Number.isFinite(n)&&Math.abs(n)<=1) &&
     typeof v.sprint==='boolean' && Array.isArray(v.edges) && v.edges.length<=24 &&
     v.edges.every(e=>e && keys.includes(e.key) && typeof e.down==='boolean' && Number.isInteger(e.epoch) &&

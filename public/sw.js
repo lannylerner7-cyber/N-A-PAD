@@ -1,5 +1,5 @@
 const prefix='na-pad-shell-';
-const cacheName=prefix+'enrollment-v6';
+const cacheName=prefix+'field-v7';
 const shell=['/','/pad.css','/pad.js','/manifest.webmanifest','/192.png','/512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(shell)).then(()=>self.skipWaiting()));

@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const base={sprint:[13.5,20,1],through:[81,30,1],pass:[70,52,1],shoot:[91,52,1],skill:[81,74,1],cross:[59,28,1]};
+const base={sprint:[13.5,20,1],through:[81,30,1],pass:[70,52,1],shoot:[91,52,1],skill:[81,74,1],cross:[59,28,1],run:[54,51,1],call:[61,74,1]};
 const groups={'Turns':{spin:'Roulette (near a marker)'},'Feints':{body:'Body feint',fakepass:'Pass feint'},'Close-control touches':{cushion:'Directional cushion'},'Advanced moves':{fakeshot:'Fake shot and exit'}};
 const defaults={mirror:false,dead:.12,sensitivity:1,sprintMode:'hold',outer:false,click:false,layout:base,slots:{tap:'body',up:'spin',left:'fakepass',right:'fakeshot',down:'cushion'}};
 let lastAcceleration=-Infinity;
@@ -9,7 +9,7 @@ const touches=new Map();let connectedAt=0, acknowledged=false;let stick=null,x=0
 function note(t){$('message').textContent=t;clearTimeout(notifyTimer);notifyTimer=setTimeout(()=>$('message').textContent='',1700)}
 function save(){try{localStorage.naPad=JSON.stringify(cfg)}catch{}layout()}
 function layout(){document.body.classList.toggle('mirrored',cfg.mirror);$('stick').style.setProperty('--sx',cfg.mirror?'73%':'27%');
- for(const id of Object.keys(base)){const a=cfg.layout[id],b=$(id),size=Number(a[2]);const width=id==='sprint'?43:({cross:17,through:22,skill:22,shoot:24.5,pass:24.5}[id]);const unit=Math.min(innerWidth,innerHeight)/100;
+ for(const id of Object.keys(base)){const a=cfg.layout[id],b=$(id),size=Number(a[2]);const width=id==='sprint'?43:({run:17,call:17,cross:17,through:22,skill:22,shoot:24.5,pass:24.5}[id]);const unit=Math.min(innerWidth,innerHeight)/100;
  const margin=Math.min(49,50*width*size*unit/innerWidth+1);const h=Math.min(49,50*(id==='sprint'?11.3:width)*size*unit/innerHeight+1);
  const X=cfg.mirror?100-a[0]:a[0];b.style.setProperty('--x',Math.max(margin,Math.min(100-margin,X))+'%');b.style.setProperty('--y',Math.max(h,Math.min(100-h,a[1]))+'%');b.style.setProperty('--size',size);b.style.setProperty('--diam',width+'vmin');}}
 function edge(key,down,move=''){if(paired && epoch>=0){if(edges.length>=24){leave();return;}edges.push({key,down,move,epoch});}}
@@ -19,6 +19,7 @@ function sprintUI(){$('sprint').classList.toggle('on',sprint||outer);$('sprint')
 function centre(){x=y=0;stick=null;outer=false;$('stick').style.cssText='';$('stick').firstElementChild.style.cssText='';if(cfg.sprintMode==='toggle')sprint=false;sprintUI();layout()}
 function reset(){edges=[];touches.clear();sprint=false;centre();document.querySelectorAll('.control.on').forEach(b=>b.classList.remove('on'));edge('clear',true)}
 function leave(){
+ $('roles').textContent='';delete $('roles').dataset.support;
  const old=socket;
  socket=null;paired=false;acknowledged=false;epoch=-1;impact=null;reset();
  document.body.classList.remove('online');
@@ -87,12 +88,26 @@ function connect(code,token=''){
    $('shoot').textContent=mode==='defense'?'Tackle':'Shoot';
    $('pass').textContent=mode==='defense'?'Press':'Pass';
    $('through').textContent=mode==='defense'?'Help':'Through';
-   $('cross').disabled=mode!=='attack';
+   const support=mode==='support',attacking=mode==='attack';
+   $('cross').disabled=!(attacking || support);
+   $('call').disabled=!(attacking || support);
+   $('run').textContent=attacking?'Run':'Jump';
+   $('run').setAttribute('aria-label',attacking?'Send runner':'Jump for header');
+   $('call').textContent=support?'Back':'Call';
+   $('call').setAttribute('aria-label',support?'Return to ball carrier':'Select runner');
+   $('pass').textContent=support?'Receive':mode==='defense'?'Press':'Pass';
+   $('shoot').disabled=support || mode==='loose';
+   $('through').disabled=mode==='loose';
+   $('skill').disabled=support;
+   const roles=$('roles');
+   roles.textContent=state.player||'';
+   if(state.helper && state.helper!==state.player)roles.dataset.support='   '+state.helper;
+   else delete roles.dataset.support;
    if(state.skill && state.skill!==lastSkill){lastSkill=state.skill;note(Object.assign({},...Object.values(groups))[lastSkill]||lastSkill)}
    $('skill').textContent=mode==='defense'||mode==='loose'?'Switch':'Skill';
    $('pause').textContent=state.paused?'▶':'Ⅱ';
    $('pause').setAttribute('aria-label',state.paused?'Resume match':'Pause match');
-   $('pass').setAttribute('aria-label',mode==='defense'?'Hold to press':'Pass');
+   $('pass').setAttribute('aria-label',support?'Call for pass':mode==='defense'?'Hold to press':'Pass');
    $('through').setAttribute('aria-label',mode==='defense'?'Hold for teammate press':'Through ball');
  };
 }
@@ -121,16 +136,35 @@ zone.onpointermove=e=>{
 };
 zone.onpointerup=zone.onlostpointercapture=zone.onpointercancel=e=>{if(e.pointerId===stick?.id){centre();transmit()}};
 for(const id of Object.keys(base)){const b=$(id);
- b.onpointerdown=e=>{if([...touches.values()].some(t=>t.id===id))return;b.setPointerCapture(e.pointerId);
- touches.set(e.pointerId,{id,startX:e.clientX,startY:e.clientY,mode,epoch});b.classList.add('on');
- if(id==='sprint'){sprint=cfg.sprintMode==='toggle'?!sprint:true;sprintUI();if(sprint)navigator.vibrate?.(12)}
- else if(id==='skill'){if(mode!=='attack'){edge('switch',true);edge('switch',false)}}
- else edge(id,true);transmit()};
- b.onpointerup=e=>{const t=touches.get(e.pointerId);if(!t)return;touches.delete(e.pointerId);b.classList.remove('on');
- if(id==='sprint'){if(cfg.sprintMode==='hold')sprint=false;sprintUI()}
- else if(id==='skill'){if(t.mode==='attack'&&t.epoch===epoch){const dx=e.clientX-t.startX,dy=e.clientY-t.startY;const slot=Math.hypot(dx,dy)<Math.max(12,b.offsetWidth*.18)?'tap':Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');if(cfg.slots[slot]){edge('skill',true,cfg.slots[slot]);edge('skill',false)}}}
- else if(t.epoch===epoch)edge(id,false);transmit()};
- b.onlostpointercapture=b.onpointercancel=e=>{if(touches.has(e.pointerId)){reset();transmit()}}}
+ b.onpointerdown=e=>{
+   if(b.disabled || [...touches.values()].some(t=>t.id===id))return;
+   b.setPointerCapture(e.pointerId);
+   const key=id==='run' && mode!=='attack'?'jump':id;
+   touches.set(e.pointerId,{id,key,startX:e.clientX,startY:e.clientY,mode,epoch});b.classList.add('on');
+   if(id==='sprint'){sprint=cfg.sprintMode==='toggle'?!sprint:true;sprintUI();if(sprint)navigator.vibrate?.(12)}
+   else if(id==='skill'){if(mode!=='attack'){edge('switch',true);edge('switch',false)}}
+   else edge(key,true,id==='through'?mode:'');
+   transmit();
+ };
+ const finish=(e,cancelled)=>{
+   const t=touches.get(e.pointerId);if(!t || t.id!==id)return;
+   touches.delete(e.pointerId);b.classList.remove('on');
+   if(id==='sprint'){if(cancelled || cfg.sprintMode==='hold')sprint=false;sprintUI()}
+   else if(t.epoch===epoch && t.mode===mode){
+     if(id==='skill'){
+       if(!cancelled && t.mode==='attack'){
+         const dx=e.clientX-t.startX,dy=e.clientY-t.startY;
+         const slot=Math.hypot(dx,dy)<Math.max(12,b.offsetWidth*.18)?'tap':Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
+         if(cfg.slots[slot]){edge('skill',true,cfg.slots[slot]);edge('skill',false)}
+       }
+     }else if(cancelled && id==='shoot')edge('clear',true,'shoot');
+     else edge(t.key,false);
+   }
+   transmit();
+ };
+ b.onpointerup=e=>finish(e,false);
+ b.onlostpointercapture=b.onpointercancel=e=>finish(e,true);
+}
 $('pause').onclick=()=>{edge('pause',true);transmit()};
 $('connection').onclick=()=>{if(paired){note('Paired with Windows');return}suspended=false;$('pair').showModal();scheduleResume()};
 $('preview').onclick=()=>{suspended=true;clearTimeout(resumeTimer);leave();$('pair').close()};$('pairForm').onsubmit=async e=>{e.preventDefault();try{if(cfg.click && window.AudioContext){audio??=new AudioContext();await audio.resume()}

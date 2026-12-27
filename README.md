@@ -1,8 +1,12 @@
 # N.A. Pad for N.A. Football
 
-## Install the match button
+## Install the field controls
 
-Import `Unity/NA-Pad.unitypackage` into the existing N.A. Football Unity 6 project from **Assets → Import Package → Custom Package**. Import both scripts. This update uses the phone-control engine, MatchRunner and HudViewport already in the current Baller project. Enter Play Mode to use it in the Editor. Windows players need a build made from the updated project.
+Use the N.A. Football Unity 6 project with the Y passing update. The game and phone must both support runner calls. The import package updates the phone receiver and relay client. The companion patch updates the existing control, decision and cursor code.
+
+1. In a clean copy of the matching game project, apply [Field-controls.patch](Unity/Field-controls.patch) from the Unity root containing Assets and Packages. If the project already has MatchEngine.SupportCursor and MatchEngine.PadJump, check for the existing update before applying the patch again.
+2. Import [NA-Pad.unitypackage](Unity/NA-Pad.unitypackage) through Assets → Import Package → Custom Package. Include both scripts. Let Unity compile before entering Play Mode. Rebuild Windows players from the updated project.
+3. Update the relay and phone site together. Reload the phone page after deployment.
 
 ## Host the phone controller on Coolify
 
@@ -27,6 +31,8 @@ For a preconfigured Windows installation, set `PAD_PUBLIC_URL` in the game's lau
 |---|---|---|
 | Stick | Steer relative to the match camera. Partial throw controls pace | Position or chase |
 | Sprint | Hold while steering, or choose latch in settings | Accelerate in pursuit |
+| Run / Jump | Send a teammate to support the carrier | Jump for an aerial ball |
+| Call / Back | Take control of a runner or return to the carrier | Unavailable |
 | Pass | Ground pass | Hold to press, release to stop |
 | Through | Through ball | Hold to send a teammate to press |
 | Shoot | Hold to charge, release to shoot | Attempt a slide tackle |
@@ -35,6 +41,14 @@ For a preconfigured Windows installation, set `PAD_PUBLIC_URL` in the game's lau
 | Pause | Pause or resume | Pause or resume |
 
 Stick movement sends at the next animation frame, and releasing the stick sends neutral immediately. Action buttons transmit on touch-down or release according to the action. The phone can hold Sprint or another button while steering. The relay expires stale input after 350 ms. The pad requests separate vibration patterns for a recorded tackle, a scored goal and accelerating across sprint pace. A border flash provides feedback where vibration is unavailable. Actual feedback depends on the phone and browser.
+
+### Call a teammate
+
+Point the stick toward a teammate and tap **Run**. The white marker stays on your player and the yellow marker follows the supporting runner. Tap **Call** to control that runner. You can also use Call directly. The yellow marker then identifies the player holding the ball. The stick keeps steering when control changes.
+
+While controlling a runner, use **Receive** for a ground pass, **Through** for a lead pass or **C** to call a cross from a wide position. The same button requests a lofted delivery elsewhere. Tap **Back** to return to the carrier. **Jump** is available without the ball. Timing and reach still decide contact. Hold **Help** in defence to call a second marker and release it to end the press.
+
+With no manual control the game follows the carrier or intended receiver. With a connected pad, releasing the stick allows automatic decisions unless an action or a runner lock is active.
 
 ## Repeat the checks
 
