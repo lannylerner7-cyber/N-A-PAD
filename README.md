@@ -11,19 +11,21 @@ Use the N.A. Football Unity 6 project with the Y passing update. The game and ph
 ## Host the phone controller on Coolify
 
 1. Extract the contents and use the folder containing `Dockerfile` as the build context. In a Coolify Dockerfile application, use the root Dockerfile and expose **8787**. The service runs as the Node user. Its JavaScript dependencies are included.
-2. Assign one public HTTPS domain to port 8787. Set `PAD_PUBLIC_URL` to that domain, for example `https://pad.example.com` with your own hostname. Keep one replica. Both `/game` and `/control` use WebSocket upgrades on the same domain.
+2. Assign one public HTTPS domain to port 8787. For the official service, set `PAD_PUBLIC_URL=https://nasportpad.com`. For a private installation, use your own HTTPS origin. Keep one replica. Both `/game` and `/control` use WebSocket upgrades on the same domain.
 3. Use the image's built-in Docker health check. Leave the Coolify dashboard health-check override disabled when using the image check. The image runs `node healthcheck.mjs` against the app listener at `127.0.0.1:8787/health`. It expects HTTP 200 and JSON with `ok: true`. The default interval is 10 seconds with a 3-second timeout, 5-second start period and three retries.
-4. After deployment open `https://YOUR-DOMAIN/health`. An idle relay should return 200. `/ready` returns 503 until a match sends fresh status and then returns 200. After a phone joins, `controllersAcknowledged` should reach 1. Keep the diagnostic listener on 8789 internal.
+4. After deployment check `/health` on your domain. The official endpoint is [nasportpad.com/health](https://nasportpad.com/health). An idle relay should return 200. `/ready` returns 503 until a match sends fresh status and then returns 200. After a phone joins, `controllersAcknowledged` should reach 1. Keep the diagnostic listener on 8789 internal.
 
 For an existing Docker host with its own proxy, the included `compose.yaml` also builds the same Dockerfile. The optional Caddy overlay is for separate Docker installations that terminate their own HTTPS.
 
 ## Pair the phone
 
-Click **N.A. Pad** at the top right of the Windows match. Enter the Coolify domain once and choose **Connect**. On the phone, open that domain, type the six digits shown in the match and tap **Connect**. A new code replaces an idle code after five minutes. The phone can be on a different network. A site installed on the phone's home screen can be opened there on subsequent visits.
+The Windows game connects to [nasportpad.com](https://nasportpad.com) automatically. Click **N.A. Pad** at the top right of the match to see the six-digit code. On the phone, open [https://nasportpad.com](https://nasportpad.com), enter that code and tap **Connect**. If you used the previous official domain, pair once on the new site.
+
+The game keeps custom servers and local connector settings. To switch from a custom server, enter `https://nasportpad.com` in the game and choose **Connect**. A new code replaces an idle code after five minutes. The phone can be on a different network. A site installed on the phone's home screen can be opened there on subsequent visits.
 
 The Windows game connects directly. The game writes the host and a SHA-256 verifier to `na-pad-pairing.json` under Unity's per-user `Application.persistentDataPath`. The phone keeps the corresponding random enrollment token in its browser storage for that origin. After a restart, both reconnect to the relay and the phone resumes the matching game. The server holds live sessions in memory. A new manual enrollment replaces the remembered phone. A second controller cannot take over an active session. **Forget phone** in the match revokes the saved credential. **Forget pad** in phone settings clears that browser's local copy.
 
-For a preconfigured Windows installation, set `PAD_PUBLIC_URL` in the game's launch environment before its first run. For operator-managed registration, also set matching `PAD_GAME_TOKEN` values on the relay and in that Windows launch environment. The game sends that operator credential only to the preconfigured origin. A blank game domain selects the existing local connector mode.
+To use a private server, set `PAD_PUBLIC_URL` in the game's launch environment before its first run or enter its address in **N.A. Pad** and choose **Connect**. Open that same address on the phone. For operator-managed registration, also set matching `PAD_GAME_TOKEN` values on the relay and in that Windows launch environment. The game sends that operator credential only to the preconfigured origin. A blank game domain selects the existing local connector mode.
 
 ## Match controls
 
